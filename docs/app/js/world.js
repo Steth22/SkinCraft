@@ -232,9 +232,9 @@ export class World {
     this.mode = mode;
     const ed = mode === 'editor';
     this.stage.visible = ed;
-    this.sun.intensity = ed ? 0.38 : 0.8;
-    this.amb.intensity = ed ? 0.52 : 0.72;
-    this.camLight.intensity = ed ? 0.42 : 0;
+    this.sun.intensity = ed ? 0.65 : 0.8;
+    this.amb.intensity = ed ? 0.85 : 0.72;
+    this.camLight.intensity = ed ? 0.6 : 0;
     if (!ed) {
       this.camera.clearViewOffset();
       this.camera.fov = 50;
