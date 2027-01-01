@@ -83,6 +83,7 @@ export class Editor {
       pose: POSES.some(([id]) => id === p.pose) ? p.pose : 'idle',
       color: /^#[0-9a-f]{6}$/.test(p.color) ? p.color : '#3ab3da',
       strength: clamp(+p.strength || 16, 4, 40),
+      opacity: Number.isFinite(+p.opacity) ? clamp(+p.opacity, 0, 100) : 100,
       fillMode: ['area', 'face', 'part', 'all'].includes(p.fillMode) ? p.fillMode : 'area',
       layer: 'base',
       showBase: true,
@@ -146,6 +147,16 @@ export class Editor {
     this.btnGrid = h('button', { class: 'mc-btn icon', 'data-tip': 'Pixel grid  [L]', html: icon('grid', 2) });
     this.btnGrid.onclick = () => this.toggleGrid();
     tools.append(this.btnMirror, this.btnGrid);
+
+    const opacity = $('#ed-opacity');
+    opacity.value = this.st.opacity;
+    $('#ed-opacity-v').textContent = this.st.opacity + '%';
+    opacity.oninput = () => {
+      this.st.opacity = +opacity.value;
+      $('#ed-opacity-v').textContent = this.st.opacity + '%';
+      this.savePrefs();
+      this.hoverDirty = true;
+    };
 
     const strength = $('#ed-strength');
     strength.value = this.st.strength;
@@ -254,8 +265,8 @@ export class Editor {
   }
 
   savePrefs() {
-    const { tool, size, mirror, grid, pose, color, strength, fillMode } = this.st;
-    try { localStorage.setItem('sc-prefs', JSON.stringify({ tool, size, mirror, grid, pose, color, strength, fillMode })); } catch {}
+    const { tool, size, mirror, grid, pose, color, strength, opacity, fillMode } = this.st;
+    try { localStorage.setItem('sc-prefs', JSON.stringify({ tool, size, mirror, grid, pose, color, strength, opacity, fillMode })); } catch {}
   }
 
   setTool(id) {
@@ -513,12 +524,15 @@ export class Editor {
     const s = this.stroke;
     if (s.touched.has(t)) return false;
     s.touched.add(t);
-    const px = this.px, i = t * 4, [r, g, b] = this.rgb, k = this.st.strength / 100;
+    const px = this.px, i = t * 4, [r, g, b] = this.rgb;
+    const opacity = this.st.opacity / 100;
+    const k = this.st.strength / 100 * opacity;
+    if (this.st.tool !== 'eraser' && opacity === 0) return false;
     let c;
     switch (this.st.tool) {
-      case 'pencil': c = [r, g, b, 255]; break;
+      case 'pencil': c = [r, g, b, Math.round(opacity * 255)]; break;
       case 'eraser': if (px[i + 3] === 0) return false; c = [0, 0, 0, 0]; break;
-      case 'noise': { const f = 1 + (Math.random() * 2 - 1) * k * 1.4; c = [r * f, g * f, b * f, 255]; break; }
+      case 'noise': { const f = 1 + (Math.random() * 2 - 1) * this.st.strength / 100 * 1.4; c = [r * f, g * f, b * f, Math.round(opacity * 255)]; break; }
       case 'shade':
         if (px[i + 3] === 0) return false;
         c = this.shift
@@ -550,8 +564,10 @@ export class Editor {
 
   setOpaque(t) {
     const px = this.px, i = t * 4, [r, g, b] = this.rgb;
-    if (px[i] === r && px[i + 1] === g && px[i + 2] === b && px[i + 3] === 255) return false;
-    px.set([r, g, b, 255], i);
+    const a = Math.round(this.st.opacity * 2.55);
+    if (a === 0) return false;
+    if (px[i] === r && px[i + 1] === g && px[i + 2] === b && px[i + 3] === a) return false;
+    px.set([r, g, b, a], i);
     return true;
   }
 
@@ -562,7 +578,8 @@ export class Editor {
     const px = this.px, i0 = start * 4;
     const tr = px[i0], tg = px[i0 + 1], tb = px[i0 + 2], ta = px[i0 + 3];
     const [r, g, b] = this.rgb;
-    if (ta === 255 && tr === r && tg === g && tb === b) return false;
+    const a = Math.round(this.st.opacity * 2.55);
+    if (a === 0 || (ta === a && tr === r && tg === g && tb === b)) return false;
     const same = (t) => {
       const i = t * 4;
       return ta === 0 ? px[i + 3] === 0 : px[i] === tr && px[i + 1] === tg && px[i + 2] === tb && px[i + 3] === ta;
@@ -570,7 +587,7 @@ export class Editor {
     const stack = [start], seen = new Set(stack);
     while (stack.length) {
       const t = stack.pop();
-      px.set([r, g, b, 255], t * 4);
+      px.set([r, g, b, a], t * 4);
       const x = t % 64, y = (t / 64) | 0;
       for (const [nx, ny] of [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]]) {
         if (nx < rx || nx >= rx + rw || ny < ry || ny >= ry + rh) continue;
@@ -627,7 +644,6 @@ export class Editor {
         const m = mask[t];
         let r = px[i], g = px[i + 1], b = px[i + 2], a = px[i + 3];
         if (a > 0) {
-          if (m === 1) a = 255;
           if (line) { r *= 0.78; g *= 0.78; b *= 0.78; }
         } else if (m === 2 && editOver) {
           r = g = b = 255;
@@ -647,7 +663,7 @@ export class Editor {
     const x = (t % 64) * 8, y = ((t / 64) | 0) * 8;
     const tool = this.st.tool;
     if (tool === 'pencil' || tool === 'noise' || tool === 'fill') {
-      ctx.globalAlpha = (big ? 0.6 : 0.7) * alpha;
+      ctx.globalAlpha = (big ? 0.6 : 0.7) * alpha * this.st.opacity / 100;
       ctx.fillStyle = this.st.color;
       ctx.fillRect(x, y, 8, 8);
     }
